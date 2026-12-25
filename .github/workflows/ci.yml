@@ -29,7 +29,7 @@ jobs:
           go-version-file: go.mod
       - uses: GoCodeAlone/setup-wfctl@544467d2d1f47cf0b4a59fd98b52fe8fd2750572 # v1.1.4
         with:
-          version: v0.88.3
+          version: v0.93.1
       - name: Validate plugin contract
         run: wfctl plugin validate-contract .
 
