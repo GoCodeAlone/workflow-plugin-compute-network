@@ -17,9 +17,12 @@ jobs:
           go-version-file: go.mod
       - uses: GoCodeAlone/setup-wfctl@4a3e8d3ec34557eabe95a04e964f50e1d9d06ac1 # v1.1.5
         with:
-          version: v0.93.1
+          version: v0.95.1
       - name: Validate plugin contract for publish
-        run: wfctl plugin validate-contract --for-publish --tag "${{ github.ref_name }}" .
+        run: |
+          set -euo pipefail
+          jq -e '.name == "workflow-plugin-compute-network" and .version == "0.0.0"' plugin.json >/dev/null
+          wfctl plugin validate-contract --for-publish --tag "${{ github.ref_name }}" .
       - uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
