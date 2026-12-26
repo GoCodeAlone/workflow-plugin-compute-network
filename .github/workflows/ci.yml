@@ -27,9 +27,11 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - uses: GoCodeAlone/setup-wfctl@4a3e8d3ec34557eabe95a04e964f50e1d9d06ac1 # v1.1.5
+      - uses: GoCodeAlone/setup-wfctl@dd1e5d6f7f99223faa871c913f9b14f9165cdbac # v1.2.0
         with:
           version: v0.95.1
+          install-dir: ${{ runner.temp }}/network-wfctl
+          expected-sha256: 0cfe81a03163171e69791b9d52ef2836e274d9e0e713f9c476bd295b02834b1c # linux-amd64
       - name: Validate plugin contract
         run: |
           set -euo pipefail
