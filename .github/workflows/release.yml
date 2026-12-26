@@ -118,9 +118,128 @@ jobs:
           test -f plugin.json
           jq -e --arg version "${GITHUB_REF_NAME#v}" '.name == "workflow-plugin-compute-network" and .version == $version' plugin.json >/dev/null
           wfctl plugin verify-capabilities --binary "$BIN" .
+      - name: Capture exact generated release asset custody
+        id: asset-custody
+        shell: bash
+        run: |
+          set -euo pipefail
+          names=(checksums.txt)
+          for os in darwin linux windows; do
+            for arch in amd64 arm64; do
+              names+=("workflow-plugin-compute-network-${os}-${arch}.tar.gz")
+            done
+          done
+          # Exact GoReleaser output bytes, not merely valid-looking API hashes.
+          custody=$(
+            for name in "${names[@]}"; do
+              path="dist/$name"
+              if [[ ! -f "$path" || -L "$path" || ! -r "$path" || ! -s "$path" ]]; then
+                echo 'Missing or invalid generated release asset' >&2
+                exit 1
+              fi
+              size=$(wc -c < "$path") || exit 1
+              hash=$(sha256sum "$path") || exit 1
+              hash=${hash%% *}
+              [[ "$size" =~ ^[0-9]+$ && "$size" -gt 0 && "$hash" =~ ^[0-9a-f]{64}$ ]] || exit 1
+              if [[ "$name" != checksums.txt ]]; then
+                grep -Fxq "$hash  $name" dist/checksums.txt || exit 1
+              fi
+              jq -cn --arg name "$name" --arg digest "sha256:$hash" --argjson size "$size" '{name:$name,size:$size,digest:$digest}' || exit 1
+            done | jq -cs 'sort_by(.name)'
+          )
+          # Count records, not just newline bytes; reject an extra final line
+          # even if it has no terminating newline. Each of the six exact
+          # archive name/hash records was independently checked above.
+          mapfile -t checksum_records < dist/checksums.txt
+          test "${#checksum_records[@]}" = 6
+          test "$(wc -l < dist/checksums.txt)" = 6
+          test "$(jq length <<< "$custody")" = 7
+          printf 'assets=%s\n' "$custody" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub release
         if: ${{ success() }}
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "${{ github.ref_name }}" --draft=false --repo "${{ github.repository }}"
-
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_ASSET_CUSTODY: ${{ steps.asset-custody.outputs.assets }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY" != GoCodeAlone/workflow-plugin-compute-network || ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ || ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ || -z "${EXPECTED_ASSET_CUSTODY:-}" ]]; then
+            echo 'Invalid release source or missing generated asset receipt' >&2
+            exit 1
+          fi
+          verify_source() {
+            local ref object kind sha metadata i commit
+            ref="$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" 2>/dev/null)" || return 1
+            object="$(jq -ers --arg ref "refs/tags/$GITHUB_REF_NAME" '
+              if length == 1 and (.[0] | .ref == $ref and
+                (.object.type == "commit" or .object.type == "tag") and
+                (.object.sha | type == "string" and test("^[0-9a-f]{40}$")))
+              then .[0].object | [.type,.sha] | @tsv else error("invalid exact tag ref") end
+            ' <<< "$ref")" || return 1
+            IFS=$'\t' read -r kind sha <<< "$object" || return 1
+            # Permit a bounded annotated tag chain only through exact tag
+            # object SHAs. Cycles or an excessive chain fail closed.
+            for ((i=0; i<4; i++)); do
+              [[ "$kind" == tag ]] || break
+              metadata="$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/tags/$sha" 2>/dev/null)" || return 1
+              object="$(jq -ers --arg sha "$sha" '
+                if length == 1 and (.[0] | .sha == $sha and
+                  (.object.type == "commit" or .object.type == "tag") and
+                  (.object.sha | type == "string" and test("^[0-9a-f]{40}$")))
+                then .[0].object | [.type,.sha] | @tsv else error("invalid tag object") end
+              ' <<< "$metadata")" || return 1
+              IFS=$'\t' read -r kind sha <<< "$object" || return 1
+            done
+            [[ "$kind" == commit && "$sha" == "$GITHUB_SHA" ]] || return 1
+            commit="$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$sha" 2>/dev/null)" &&
+              jq -es --arg sha "$GITHUB_SHA" 'length == 1 and (.[0] | .sha == $sha and .commit.verification.verified == true)' <<< "$commit" >/dev/null 2>&1
+          }
+          verify_release() {
+            local phase="$1" metadata="$2" id="$3"
+            jq -es --arg phase "$phase" --arg id "$id" --arg tag "$GITHUB_REF_NAME" --argjson expected "$EXPECTED_ASSET_CUSTODY" '
+              length == 1 and (.[0] |
+              ($expected | type == "array" and length == 7) and
+              ($expected | map(.name) | sort) == (["checksums.txt"] + [ ("darwin", "linux", "windows") as $os | ("amd64", "arm64") as $arch | "workflow-plugin-compute-network-\($os)-\($arch).tar.gz" ] | sort) and
+              ($expected | all(.[]; (.size | type == "number" and . > 0 and . == floor) and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$")))) and
+              (.id | type == "number" and . > 0 and . == floor and . <= 9007199254740991) and
+              .tag_name == $tag and .prerelease == false and
+              (if $phase == "draft" then .draft == true else
+                 .draft == false and .immutable == true and (.id == ($id | tonumber)) and
+                 (.published_at | type == "string" and length > 0) end) and
+              (.assets | type == "array" and length == 7 and all(.[]; .state == "uploaded")) and
+              (.assets | map({name,size,digest}) | sort_by(.name)) == $expected)
+            ' <<< "$metadata" >/dev/null 2>&1
+          }
+          if ! verify_source; then
+            echo 'Release tag does not resolve to the exact signed source; publication refused' >&2
+            exit 1
+          fi
+          # Authenticated release listing includes drafts; the by-tag read
+          # may expose only published releases. Require one exact draft ID.
+          if ! drafts="$(gh api --method GET --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" 2>/dev/null)" ||
+             ! draft="$(jq -ces --arg tag "$GITHUB_REF_NAME" '
+               if length == 1 and (.[0] | type == "array" and all(.[]; type == "array") and all(.[][]; type == "object" and (.tag_name | type == "string"))) then
+                 [.[0][][] | select(.tag_name == $tag)] | if length == 1 then .[0] else error("release identity ambiguous") end
+               else error("invalid release listing") end
+             ' <<< "$drafts" 2>/dev/null)" || ! verify_release draft "$draft" ''; then
+            echo 'Draft release or asset custody differs from qualified output; publication refused' >&2
+            exit 1
+          fi
+          draft_id=$(jq -er '.id | tostring' <<< "$draft")
+          [[ "$draft_id" =~ ^[1-9][0-9]*$ ]]
+          # Edit only the verified draft identity, with the existing release
+          # authority. GitHub has no atomic draft asset compare-and-swap;
+          # the exact immutable post-publish readback is mandatory as well.
+          if ! verify_source; then
+            echo 'Exact signed tag changed after draft verification; publication refused' >&2
+            exit 1
+          fi
+          if ! gh api --method PATCH -F draft=false "repos/$GITHUB_REPOSITORY/releases/$draft_id" >/dev/null 2>&1; then
+            echo 'Exact draft publication failed; release qualification refused' >&2
+            exit 1
+          fi
+          if ! verify_source || ! published="$(gh api --method GET "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" 2>/dev/null)" || ! verify_release published "$published" "$draft_id"; then
+            echo 'Published release is not immutable or asset custody differs from qualified output; release qualification refused' >&2
+            exit 1
+          fi
+          printf 'Verified immutable release %s (ID %s) and exact seven generated assets\n' "$GITHUB_REF_NAME" "$draft_id"
