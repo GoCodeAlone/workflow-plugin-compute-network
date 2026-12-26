@@ -10,10 +10,10 @@ github.com/GoCodeAlone/modular/modules/auth v1.21.1 h1:Koheasr7i1yV6tLt7G5CV6VTO
 github.com/GoCodeAlone/modular/modules/auth v1.21.1/go.mod h1:AyglvF3be/o2IHW2DJWS2zm3y0hqvfQe2QacMa3xUs4=
 github.com/GoCodeAlone/modular/modules/eventbus/v2 v2.13.1 h1:HTnvHwEOfRwavuuIn5CC9UJw2DwYnAlqJYNsQ/KzM6Y=
 github.com/GoCodeAlone/modular/modules/eventbus/v2 v2.13.1/go.mod h1:GyjKw6ZcITof5iNf2/1D2sUruBkxH5brcUZISeSlFfI=
-github.com/GoCodeAlone/workflow v0.96.1 h1:4yT9l42WLRBrYDzd0ptyNlbo3yEMLhptTB+riRi+iAU=
-github.com/GoCodeAlone/workflow v0.96.1/go.mod h1:64xyB9FoBZ1BfSE0YPRFsdrp0WImcLBCYyNhGZrAnnY=
-github.com/GoCodeAlone/workflow-plugin-compute-core v0.10.0 h1:XkZrC1z5TEQM2h9AdDTewQmgYvmaxApXK7Yf4iJMUbs=
-github.com/GoCodeAlone/workflow-plugin-compute-core v0.10.0/go.mod h1:56ljoyrcCQJCasGKgqRmpJj/1dS9tsKPxqvmKwv/dgs=
+github.com/GoCodeAlone/workflow v0.96.2 h1:t3RtUtMPhbARctFY23FVnjRgRY8uFRTKvbbaOQwSVP8=
+github.com/GoCodeAlone/workflow v0.96.2/go.mod h1:64xyB9FoBZ1BfSE0YPRFsdrp0WImcLBCYyNhGZrAnnY=
+github.com/GoCodeAlone/workflow-plugin-compute-core v0.12.1 h1:0QKc4+QkMigpVOsCLNtA2qsCalVTNNR7qBlhT8JtxPg=
+github.com/GoCodeAlone/workflow-plugin-compute-core v0.12.1/go.mod h1:85N+8QZUF3qHl3NibVPUEuDJmCdUaj5yOXMmv/aQZU4=
 github.com/GoCodeAlone/yaegi v0.17.2 h1:WK6Y6e0t1a6U7r+S2dN3CGWW1PizYD3zO0zneToZPxM=
 github.com/GoCodeAlone/yaegi v0.17.2/go.mod h1:z5Pr6Wse6QJcQvpgxTxzMAevFarH0N37TG88Y9dprx0=
 github.com/IBM/sarama v1.50.3 h1:zpY2iZYmt+z+0Bo3aYF+cD48OBt2hIgiDPZUuZKTXcc=
