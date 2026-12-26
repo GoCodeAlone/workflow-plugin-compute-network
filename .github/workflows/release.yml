@@ -8,13 +8,21 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          go-version: '1.27.5'
+      - name: Verify exact Go toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          observed=$(go env GOVERSION)
+          test "$observed" = "go1.27.5"
       - uses: GoCodeAlone/setup-wfctl@dd1e5d6f7f99223faa871c913f9b14f9165cdbac # v1.2.0
         with:
           version: v0.95.1
@@ -32,7 +40,58 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify all release binary Go toolchains
+        id: verify_toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          id=workflow-plugin-compute-network
+          rows=$(jq -er --arg id "$id" '
+            if type != "array" then error("expected artifact inventory array") else . end |
+            [.[] | select(.type == "Binary")] as $bins |
+            if ($bins | length) == 6 and
+              ([$bins[] | [.goos, .goarch] | join("/")] | sort) ==
+                ["darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64"] and
+              ([$bins[].path] | unique | length) == 6 and
+              all($bins[]; .extra.ID == $id and
+                .name == ($id + (if .goos == "windows" then ".exe" else "" end)) and
+                (.path | type == "string" and test("^dist/[A-Za-z0-9._/-]+$") and
+                  (split("/") | all(.[]; . != "" and . != "." and . != ".."))) and
+                (.path | split("/") | last) == .name)
+            then $bins[] | [.path, .goos, .goarch] | @tsv
+            else error("expected exactly six matching release binaries") end
+          ' dist/artifacts.json)
+          mapfile -t binaries <<< "$rows"
+          test "${#binaries[@]}" -eq 6
+          linux_amd64='' linux_arm64=''
+          for row in "${binaries[@]}"; do
+            IFS=$'\t' read -r binary os arch <<< "$row"
+            test -f "$binary"
+            test -s "$binary"
+            test ! -L "$binary"
+            resolved=$(realpath -- "$binary")
+            test "$resolved" = "$(pwd -P)/$binary"
+            metadata=$(go version -m "$binary")
+            test "${metadata%%$'\n'*}" = "$binary: go1.27.5"
+            awk -F '\t' -v os="$os" -v arch="$arch" -v module="github.com/GoCodeAlone/$id/cmd/$id" '
+              $2 == "path" { p++; if (NF == 3 && $3 == module) pv++ }
+              $2 == "build" && $3 ~ /^GOOS=/ { o++; if (NF == 3 && $3 == "GOOS=" os) ov++ }
+              $2 == "build" && $3 ~ /^GOARCH=/ { a++; if (NF == 3 && $3 == "GOARCH=" arch) av++ }
+              END { exit !(p == 1 && pv == 1 && o == 1 && ov == 1 && a == 1 && av == 1) }
+            ' <<< "$metadata"
+            case "$os/$arch" in
+              linux/amd64) linux_amd64=$binary ;;
+              linux/arm64) linux_arm64=$binary ;;
+            esac
+          done
+          test -n "$linux_amd64"
+          test -n "$linux_arm64"
+          printf 'linux_amd64=%s\nlinux_arm64=%s\n' "$linux_amd64" "$linux_arm64" >> "$GITHUB_OUTPUT"
+          echo "Verified Go1.27.5 and platform identity in all six release binaries"
       - name: Verify capabilities
+        env:
+          VERIFIED_LINUX_AMD64: ${{ steps.verify_toolchains.outputs.linux_amd64 }}
+          VERIFIED_LINUX_ARM64: ${{ steps.verify_toolchains.outputs.linux_arm64 }}
         run: |
           set -euo pipefail
           test "$(uname -s)" = Linux
@@ -47,6 +106,12 @@ jobs:
                   else error("missing native plugin path") end
               end
           ' dist/artifacts.json)
+          case "$RUNNER_ARCH" in
+            amd64) expected="$VERIFIED_LINUX_AMD64" ;;
+            arm64) expected="$VERIFIED_LINUX_ARM64" ;;
+          esac
+          test -n "$expected"
+          test "$BIN" = "$expected"
           test -f "$BIN"
           test -r "$BIN"
           test -x "$BIN"
