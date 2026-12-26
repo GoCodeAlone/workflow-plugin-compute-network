@@ -1,0 +1,134 @@
+# Temporary qualification only. Do not merge this workflow into main.
+name: Qualify Workflow dependency pin (temporary)
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, converted_to_draft]
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    if: >-
+      github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'qualification/network-workflow-v0961' &&
+      github.event.pull_request.base.sha == '33269eaa5392c46623a685b4208ec37a53e6da86'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 33269eaa5392c46623a685b4208ec37a53e6da86
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Resolve and verify exact dependency files
+        env:
+          BASE: 33269eaa5392c46623a685b4208ec37a53e6da86
+          TREE: 2d2b44e6cb38704db7cd5e9586e3ebf393c564e6
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GOWORK: off
+          GOENV: off
+          GOFLAGS: ''
+          GOTOOLCHAIN: local
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+          GOPRIVATE: ''
+          GONOPROXY: none
+          GONOSUMDB: none
+          GOVCS: '*:off'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = GoCodeAlone/workflow-plugin-compute-network
+          [[ "$PR_HEAD" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          observed=$(git rev-parse HEAD)
+          test "$observed" = "$BASE"
+          observed=$(git rev-parse 'HEAD^{tree}')
+          test "$observed" = "$TREE"
+          observed=$(git hash-object go.mod)
+          test "$observed" = a447d6c486c6d6df2514a9ccf4e3b8140ad6854e
+          observed=$(git hash-object go.sum)
+          test "$observed" = e3ff8ddbbb7b149bbed06f4988974a56438d07ad
+          observed=$(git hash-object plugin.json)
+          test "$observed" = 7a0dc9abadd806c4be948889c31b3dc9c7e931d1
+          jq -e '.minEngineVersion == "0.64.7"' plugin.json >/dev/null
+          observed=$(go version)
+          test "$observed" = 'go version go1.27.5 linux/amd64'
+          scratch=$(mktemp -d "$RUNNER_TEMP/network-pin.XXXXXXXX")
+          out="$RUNNER_TEMP/network-pin-receipt"
+          test ! -e "$out"
+          mkdir "$out" "$scratch/baseline" "$scratch/candidate" "$scratch/modcache" "$scratch/gocache"
+          export GOMODCACHE="$scratch/modcache" GOCACHE="$scratch/gocache"
+          git archive "$BASE" | tar -x -C "$scratch/baseline"
+          git archive "$BASE" | tar -x -C "$scratch/candidate"
+          cp go.mod "$out/baseline.go.mod"
+          cp go.sum "$out/baseline.go.sum"
+          cd "$scratch/baseline"
+          go mod graph > "$out/baseline.graph"
+          go list -mod=readonly -m all > "$out/baseline.list"
+          cmp go.mod "$out/baseline.go.mod"
+          cmp go.sum "$out/baseline.go.sum"
+          go mod edit -json > "$out/baseline.requirements.json"
+
+          cd "$scratch/candidate"
+          go mod edit -require=github.com/GoCodeAlone/workflow@v0.96.1
+          go mod tidy
+          cp go.mod "$out/candidate.go.mod"
+          cp go.sum "$out/candidate.go.sum"
+          go mod tidy
+          cmp go.mod "$out/candidate.go.mod"
+          cmp go.sum "$out/candidate.go.sum"
+          go mod graph > "$out/candidate.graph"
+          go list -mod=readonly -m all > "$out/candidate.list"
+          go mod verify
+          cmp go.mod "$out/candidate.go.mod"
+          cmp go.sum "$out/candidate.go.sum"
+          go mod edit -json > "$out/candidate.requirements.json"
+          jq -e --slurpfile base "$out/baseline.requirements.json" '
+            .Module == $base[0].Module and .Go == "1.27.2" and
+            .Toolchain == $base[0].Toolchain and .Replace == $base[0].Replace and
+            .Exclude == $base[0].Exclude and .Retract == $base[0].Retract and
+            ([.Require[] | select(.Indirect != true) | {Path,Version}] | sort_by(.Path)) ==
+              ([{Path:"github.com/GoCodeAlone/workflow",Version:"v0.96.1"},
+                {Path:"github.com/GoCodeAlone/workflow-plugin-compute-core",Version:"v0.10.0"}] | sort_by(.Path))
+          ' "$out/candidate.requirements.json" >/dev/null
+          grep -Fx 'github.com/GoCodeAlone/workflow v0.96.1' "$out/candidate.list"
+          grep -Fx 'github.com/GoCodeAlone/workflow-plugin-compute-core v0.10.0' "$out/candidate.list"
+          grep -Fx 'github.com/GoCodeAlone/workflow v0.96.1 h1:4yT9l42WLRBrYDzd0ptyNlbo3yEMLhptTB+riRi+iAU=' go.sum
+          grep -Fx 'github.com/GoCodeAlone/workflow v0.96.1/go.mod h1:64xyB9FoBZ1BfSE0YPRFsdrp0WImcLBCYyNhGZrAnnY=' go.sum
+          go mod download -json github.com/GoCodeAlone/workflow@v0.96.1 |
+            jq -e '{Path, Version, Sum, GoModSum, Origin} |
+              select(.Path == "github.com/GoCodeAlone/workflow" and .Version == "v0.96.1" and
+                .Sum == "h1:4yT9l42WLRBrYDzd0ptyNlbo3yEMLhptTB+riRi+iAU=" and
+                .GoModSum == "h1:64xyB9FoBZ1BfSE0YPRFsdrp0WImcLBCYyNhGZrAnnY=" and
+                .Origin.VCS == "git" and .Origin.URL == "https://github.com/GoCodeAlone/workflow" and
+                .Origin.Ref == "refs/tags/v0.96.1" and .Origin.Hash == "e3ee774a48eeb23507403c817ca42f8d9283007c")' > "$out/workflow-origin.json"
+          cmp go.mod "$out/candidate.go.mod"
+          cmp go.sum "$out/candidate.go.sum"
+          observed=$(git hash-object plugin.json)
+          test "$observed" = 7a0dc9abadd806c4be948889c31b3dc9c7e931d1
+          cd "$out"
+          for f in go.mod go.sum; do
+            rc=0
+            diff -u --label "baseline/$f" --label "candidate/$f" "baseline.$f" "candidate.$f" > "$f.diff" || rc=$?
+            test "$rc" -eq 1
+          done
+          printf 'base=%s\ntree=%s\npr_head=%s\nworkflow_sha=%s\nrun=%s\nattempt=%s\ngo=1.27.5\n' \
+            "$BASE" "$TREE" "$PR_HEAD" "$WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > receipt.txt
+          sha256sum baseline.go.mod baseline.go.sum baseline.graph baseline.list baseline.requirements.json \
+            candidate.go.mod candidate.go.sum candidate.graph candidate.list candidate.requirements.json \
+            go.mod.diff go.sum.diff workflow-origin.json receipt.txt > checksums.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: network-workflow-pin-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/network-pin-receipt/
+          if-no-files-found: error
+          retention-days: 3
