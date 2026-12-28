@@ -69,9 +69,9 @@ jobs:
         run: test "$RUNNER_OS" = Linux && test "$RUNNER_ARCH" = X64
       - uses: GoCodeAlone/setup-wfctl@2e0915cc52dc050bd004dd2116ee151f5c243de7 # v1.3.0
         with:
-          version: v0.95.1
+          version: v0.99.0
           install-dir: ${{ runner.temp }}/network-wfctl-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          expected-sha256: 0cfe81a03163171e69791b9d52ef2836e274d9e0e713f9c476bd295b02834b1c # linux-amd64
+          expected-sha256: b9ea915eb8c7ea7674c95c1ff79f780ea9fa6a144c8f3ec3707af335a0798db3 # linux-amd64
           use-cache: 'false'
       - name: Validate plugin contract
         run: |
