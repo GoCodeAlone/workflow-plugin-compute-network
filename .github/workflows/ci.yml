@@ -64,11 +64,15 @@ jobs:
           set -euo pipefail
           observed=$(go env GOVERSION)
           test "$observed" = "go1.27.5"
-      - uses: GoCodeAlone/setup-wfctl@dd1e5d6f7f99223faa871c913f9b14f9165cdbac # v1.2.0
+      - name: Check wfctl target
+        shell: bash
+        run: test "$RUNNER_OS" = Linux && test "$RUNNER_ARCH" = X64
+      - uses: GoCodeAlone/setup-wfctl@2e0915cc52dc050bd004dd2116ee151f5c243de7 # v1.3.0
         with:
           version: v0.95.1
-          install-dir: ${{ runner.temp }}/network-wfctl
+          install-dir: ${{ runner.temp }}/network-wfctl-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
           expected-sha256: 0cfe81a03163171e69791b9d52ef2836e274d9e0e713f9c476bd295b02834b1c # linux-amd64
+          use-cache: 'false'
       - name: Validate plugin contract
         run: |
           set -euo pipefail
