@@ -101,7 +101,7 @@ GoReleaser stamps the manifest and executable from the actual tag. Do not
 pre-stamp the checked-in manifest or change its compatibility constraints.
 
 Before creating a new tag, qualify the candidate with the same checks as CI
-using the pinned released wfctl (currently v0.95.1):
+using the pinned released wfctl (currently v0.99.0):
 
 ```sh
 GOWORK=off go build ./...
